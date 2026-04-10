@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Music Studio - System Architecture</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #242836;
+    --border: #2e3347;
+    --accent: #8b5cf6;
+    --accent2: #6366f1;
+    --accent3: #ec4899;
+    --green: #22c55e;
+    --yellow: #eab308;
+    --orange: #f97316;
+    --red: #ef4444;
+    --cyan: #06b6d4;
+    --text: #e2e8f0;
+    --text2: #94a3b8;
+    --text3: #64748b;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+
+  .header {
+    background: linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4c1d95 100%);
+    padding: 40px 32px 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .header h1 { font-size: 28px; font-weight: 700; margin-bottom: 8px; }
+  .header p { color: var(--text2); font-size: 14px; }
+  .header .badges { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .badge { padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+  .badge-purple { background: rgba(139,92,246,0.2); color: #a78bfa; border: 1px solid rgba(139,92,246,0.3); }
+  .badge-green { background: rgba(34,197,94,0.2); color: #4ade80; border: 1px solid rgba(34,197,94,0.3); }
+  .badge-cyan { background: rgba(6,182,212,0.2); color: #22d3ee; border: 1px solid rgba(6,182,212,0.3); }
+  .badge-orange { background: rgba(249,115,22,0.2); color: #fb923c; border: 1px solid rgba(249,115,22,0.3); }
+
+  .tabs {
+    display: flex; background: var(--surface); border-bottom: 1px solid var(--border);
+    overflow-x: auto; -webkit-overflow-scrolling: touch;
+  }
+  .tab {
+    padding: 14px 24px; cursor: pointer; font-size: 13px; font-weight: 500;
+    color: var(--text3); border-bottom: 2px solid transparent; white-space: nowrap;
+    transition: all 0.2s;
+  }
+  .tab:hover { color: var(--text2); background: var(--surface2); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+  .content { max-width: 1200px; margin: 0 auto; padding: 32px 24px; }
+  .tab-content { display: none; }
+  .tab-content.active { display: block; }
+
+  /* Phase Timeline */
+  .timeline { position: relative; padding-left: 40px; }
+  .timeline::before {
+    content: ''; position: absolute; left: 15px; top: 0; bottom: 0;
+    width: 2px; background: var(--border);
+  }
+  .phase {
+    position: relative; margin-bottom: 32px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 24px; transition: all 0.2s;
+  }
+  .phase:hover { border-color: var(--accent); }
+  .phase-dot {
+    position: absolute; left: -33px; top: 28px; width: 12px; height: 12px;
+    border-radius: 50%; border: 2px solid var(--bg);
+  }
+  .dot-green { background: var(--green); }
+  .dot-yellow { background: var(--yellow); }
+  .dot-orange { background: var(--orange); }
+  .dot-purple { background: var(--accent); }
+  .dot-cyan { background: var(--cyan); }
+  .dot-pink { background: var(--accent3); }
+
+  .phase-header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .phase-num {
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; color: var(--accent);
+  }
+  .phase-title { font-size: 18px; font-weight: 600; }
+  .phase-duration { margin-left: auto; font-size: 12px; color: var(--text3); }
+  .phase-desc { color: var(--text2); font-size: 14px; margin-bottom: 16px; }
+
+  .task-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .task {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px; font-size: 13px;
+  }
+  .task-name { font-weight: 600; margin-bottom: 6px; }
+  .task-detail { color: var(--text3); font-size: 12px; }
+  .task-tool { display: inline-block; background: rgba(139,92,246,0.15); color: #a78bfa; padding: 2px 8px; border-radius: 4px; font-size: 11px; margin-top: 6px; }
+  .task-tool.green { background: rgba(34,197,94,0.15); color: #4ade80; }
+  .task-tool.cyan { background: rgba(6,182,212,0.15); color: #22d3ee; }
+  .task-tool.orange { background: rgba(249,115,22,0.15); color: #fb923c; }
+  .task-tool.pink { background: rgba(236,72,153,0.15); color: #f472b6; }
+
+  /* Architecture Diagram */
+  .arch-container { display: flex; flex-direction: column; gap: 24px; }
+  .arch-layer {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px; position: relative;
+  }
+  .arch-layer-label {
+    position: absolute; top: -10px; left: 16px; background: var(--bg);
+    padding: 0 8px; font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 1px; color: var(--text3);
+  }
+  .arch-boxes { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+  .arch-box {
+    flex: 1; min-width: 140px; background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 14px; text-align: center;
+  }
+  .arch-box-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .arch-box-sub { font-size: 11px; color: var(--text3); }
+  .arch-box.highlight { border-color: var(--accent); background: rgba(139,92,246,0.08); }
+  .arch-box.shared { border-color: var(--green); background: rgba(34,197,94,0.08); }
+
+  .arrow-down {
+    text-align: center; color: var(--text3); font-size: 20px; padding: 4px 0;
+  }
+
+  /* Comparison Table */
+  .comp-table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  .comp-table th, .comp-table td {
+    padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); font-size: 13px;
+  }
+  .comp-table th { color: var(--text3); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .comp-table tr:hover td { background: var(--surface2); }
+  .status-ready { color: var(--green); }
+  .status-partial { color: var(--yellow); }
+  .status-custom { color: var(--orange); }
+
+  /* Memory Map */
+  .mem-bar { display: flex; height: 32px; border-radius: 8px; overflow: hidden; margin: 16px 0; border: 1px solid var(--border); }
+  .mem-seg { display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; }
+  .mem-legend { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+  .mem-legend-item { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text2); }
+  .mem-dot { width: 10px; height: 10px; border-radius: 3px; }
+
+  /* Info boxes */
+  .info-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 16px; margin: 16px 0; border-left: 3px solid var(--accent);
+  }
+  .info-box.warn { border-left-color: var(--yellow); }
+  .info-box.success { border-left-color: var(--green); }
+  .info-box-title { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  .info-box-text { font-size: 12px; color: var(--text2); }
+
+  h2 { font-size: 20px; margin-bottom: 16px; }
+  h3 { font-size: 16px; margin-bottom: 12px; color: var(--text); }
+  .section { margin-bottom: 32px; }
+
+  /* Pipeline flow */
+  .pipeline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+  .pipe-step {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 16px; font-size: 12px; font-weight: 500;
+  }
+  .pipe-arrow { color: var(--text3); font-size: 16px; }
+
+  @media (max-width: 768px) {
+    .task-grid { grid-template-columns: 1fr; }
+    .arch-boxes { flex-direction: column; }
+    .pipeline { flex-direction: column; align-items: stretch; text-align: center; }
+    .pipe-arrow { transform: rotate(90deg); }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>AI Music Studio</h1>
+  <p>AceForge 기반 로컬 AI 음악 제작 시스템 — Phase 0~5 아키텍처 & 구축 로드맵</p>
+  <div class="badges">
+    <span class="badge badge-purple">M4 Pro 64GB</span>
+    <span class="badge badge-green">AceForge Base</span>
+    <span class="badge badge-cyan">6 Phases</span>
+    <span class="badge badge-orange">All Open Source</span>
+  </div>
+</div>
+
+<div class="tabs">
+  <div class="tab active" onclick="showTab('overview')">전체 개요</div>
+  <div class="tab" onclick="showTab('architecture')">아키텍처</div>
+  <div class="tab" onclick="showTab('phases')">Phase 로드맵</div>
+  <div class="tab" onclick="showTab('pipelines')">파이프라인</div>
+  <div class="tab" onclick="showTab('resources')">리소스 계획</div>
+</div>
+
+<!-- TAB 1: 전체 개요 -->
+<div id="overview" class="tab-content active">
+<div class="content">
+  <div class="section">
+    <h2>시스템 목표</h2>
+    <p style="color:var(--text2); font-size:14px; margin-bottom:24px;">
+      Suno AI의 확장 형태를 로컬 오픈소스로 구현합니다. 작곡 → 보이스 클로닝 → 악기 분리 → 장르 편곡 → 악보 변환 → 가창 학습까지,
+      웹 UI에서 메뉴처럼 관리하고 최신 모델이 나오면 교체할 수 있는 모듈형 시스템입니다.
+    </p>
+  </div>
+
+  <div class="section">
+    <h2>핵심 기능 매트릭스</h2>
+    <table class="comp-table">
+      <thead>
+        <tr><th>기능</th><th>핵심 모델</th><th>상태</th><th>Phase</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>텍스트 → 음악 생성</strong></td>
+          <td>ACE-Step 1.5 (MLX)</td>
+          <td class="status-ready">● 바로 가능</td>
+          <td>Phase 0</td>
+        </tr>
+        <tr>
+          <td><strong>악기 분리 (Stem Split)</strong></td>
+          <td>Demucs v4 (htdemucs_ft)</td>
+          <td class="status-ready">● 바로 가능</td>
+          <td>Phase 0</td>
+        </tr>
+        <tr>
+          <td><strong>음성 클로닝 (TTS)</strong></td>
+          <td>XTTS v2 → Seed-VC 확장</td>
+          <td class="status-ready">● 바로 가능</td>
+          <td>Phase 0</td>
+        </tr>
+        <tr>
+          <td><strong>노래 음성 변환 (SVC)</strong></td>
+          <td>Seed-VC / RVC</td>
+          <td class="status-ready">● 바로 가능</td>
+          <td>Phase 1</td>
+        </tr>
+        <tr>
+          <td><strong>장르 변환 / 편곡</strong></td>
+          <td>ACE-Step Repainting</td>
+          <td class="status-partial">● 조합 필요</td>
+          <td>Phase 2</td>
+        </tr>
+        <tr>
+          <td><strong>오디오 → MIDI 변환</strong></td>
+          <td>Basic Pitch (Spotify)</td>
+          <td class="status-ready">● 바로 가능</td>
+          <td>Phase 2</td>
+        </tr>
+        <tr>
+          <td><strong>MIDI → 악보 렌더링</strong></td>
+          <td>MuseScore + music21</td>
+          <td class="status-partial">● 조합 필요</td>
+          <td>Phase 3</td>
+        </tr>
+        <tr>
+          <td><strong>악보 재생 + 가창 시뮬레이션</strong></td>
+          <td>FluidSynth + Seed-VC</td>
+          <td class="status-custom">● 커스텀 개발</td>
+          <td>Phase 3</td>
+        </tr>
+        <tr>
+          <td><strong>악보 진행 표시 UI</strong></td>
+          <td>OSMD + Custom WebSocket</td>
+          <td class="status-custom">● 커스텀 개발</td>
+          <td>Phase 3</td>
+        </tr>
+        <tr>
+          <td><strong>특정 악기 추가/믹싱</strong></td>
+          <td>ACE-Step + pydub</td>
+          <td class="status-partial">● 조합 필요</td>
+          <td>Phase 4</td>
+        </tr>
+        <tr>
+          <td><strong>통합 웹 대시보드</strong></td>
+          <td>Gradio / React + FastAPI</td>
+          <td class="status-custom">● 커스텀 개발</td>
+          <td>Phase 4</td>
+        </tr>
+        <tr>
+          <td><strong>모델 교체 제안 시스템</strong></td>
+          <td>HuggingFace API + 스케줄러</td>
+          <td class="status-custom">● 커스텀 개발</td>
+          <td>Phase 5</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>업무 시스템과의 관계</h2>
+    <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:16px;">
+      <div class="arch-box shared">
+        <div class="arch-box-title">공유 영역</div>
+        <div class="arch-box-sub">OpenClaw Dashboard<br>모델 레지스트리<br>Python/Conda 인프라<br>외장 SSD 스토리지</div>
+      </div>
+      <div class="arch-box highlight">
+        <div class="arch-box-title">음악 전용</div>
+        <div class="arch-box-sub">음악 모델 (ACE-Step 등)<br>오디오 파이프라인<br>악보 렌더링 엔진<br>음악 Web UI</div>
+      </div>
+      <div class="arch-box" style="border-color:var(--cyan); background:rgba(6,182,212,0.08);">
+        <div class="arch-box-title">업무 전용</div>
+        <div class="arch-box-sub">Ollama + Qwen3<br>CrewAI 에이전트<br>이미지 학습 파이프라인<br>ChromaDB 벡터</div>
+      </div>
+    </div>
+    <div class="info-box success" style="margin-top:16px;">
+      <div class="info-box-title">하이브리드 전략</div>
+      <div class="info-box-text">대시보드와 모델 관리 인프라는 공유하되, 실행 환경(venv)과 GPU 메모리는 격리합니다. 동시에 돌리지 않고, 워크스페이스를 전환하는 방식으로 64GB를 효율적으로 활용합니다.</div>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- TAB 2: 아키텍처 -->
+<div id="architecture" class="tab-content">
+<div class="content">
+  <h2>시스템 아키텍처</h2>
+
+  <div class="arch-container">
+    <div class="arch-layer">
+      <div class="arch-layer-label">PRESENTATION LAYER</div>
+      <div class="arch-boxes">
+        <div class="arch-box highlight">
+          <div class="arch-box-title">Music Studio Web UI</div>
+          <div class="arch-box-sub">Gradio Blocks → React 전환<br>메뉴 기반 기능 접근</div>
+        </div>
+        <div class="arch-box">
+          <div class="arch-box-title">악보 뷰어</div>
+          <div class="arch-box-sub">OSMD (OpenSheetMusicDisplay)<br>실시간 진행 표시</div>
+        </div>
+        <div class="arch-box">
+          <div class="arch-box-title">오디오 플레이어</div>
+          <div class="arch-box-sub">Web Audio API<br>트랙별 믹서 컨트롤</div>
+        </div>
+        <div class="arch-box shared">
+          <div class="arch-box-title">모델 관리 대시보드</div>
+          <div class="arch-box-sub">OpenClaw Dashboard 연동<br>모델 교체/제안 UI</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="arrow-down">▼</div>
+
+    <div class="arch-layer">
+      <div class="arch-layer-label">API LAYER</div>
+      <div class="arch-boxes">
+        <div class="arch-box">
+          <div class="arch-box-title">FastAPI Gateway</div>
+          <div class="arch-box-sub">라우팅, 인증, 큐 관리<br>WebSocket (악보 싱크)</div>
+        </div>
+        <div class="arch-box">
+          <div class="arch-box-title">Task Queue</div>
+          <div class="arch-box-sub">Celery / RQ<br>음악 생성 작업 비동기 처리</div>
+        </div>
+        <div class="arch-box">
+          <div class="arch-box-title">File Manager</div>
+          <div class="arch-box-sub">프로젝트별 오디오/MIDI/악보<br>버전 관리</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="arrow-down">▼</div>
+
+    <div class="arch-layer">
+      <div class="arch-layer-label">ENGINE LAYER — 핵심 모델 엔진</div>
+      <div class="arch-boxes">
+        <div class="arch-box" style="border-color:#8b5cf6;">
+          <div class="arch-box-title">🎵 Music Gen</div>
+          <div class="arch-box-sub">ACE-Step 1.5 (MLX)<br>텍스트→음악, 편곡, 리페인팅</div>
+        </div>
+        <div class="arch-box" style="border-color:#ec4899;">
+          <div class="arch-box-title">🎤 Voice Engine</div>
+          <div class="arch-box-sub">Seed-VC + RVC<br>음성 변환, 노래 SVC</div>
+        </div>
+        <div class="arch-box" style="border-color:#06b6d4;">
+          <div class="arch-box-title">🔀 Stem Splitter</div>
+          <div class="arch-box-sub">Demucs v4<br>6-stem 분리</div>
+        </div>
+        <div class="arch-box" style="border-color:#22c55e;">
+          <div class="arch-box-title">🎼 Transcriber</div>
+          <div class="arch-box-sub">Basic Pitch → MIDI<br>music21 → MusicXML</div>
+        </div>
+        <div class="arch-box" style="border-color:#eab308;">
+          <div class="arch-box-title">🔊 Synthesizer</div>
+          <div class="arch-box-sub">FluidSynth<br>MIDI → 오디오 재생</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="arrow-down">▼</div>
+
+    <div class="arch-layer">
+      <div class="arch-layer-label">INFRASTRUCTURE — 공유 인프라</div>
+      <div class="arch-boxes">
+        <div class="arch-box shared">
+          <div class="arch-box-title">모델 레지스트리</div>
+          <div class="arch-box-sub">버전 관리, 모델 스왑<br>HuggingFace Hub 연동</div>
+        </div>
+        <div class="arch-box shared">
+          <div class="arch-box-title">스토리지</div>
+          <div class="arch-box-sub">외장 2TB SSD<br>프로젝트/모델/캐시 분리</div>
+        </div>
+        <div class="arch-box shared">
+          <div class="arch-box-title">Python 환경</div>
+          <div class="arch-box-sub">Conda 환경 격리<br>music-studio venv</div>
+        </div>
+        <div class="arch-box shared">
+          <div class="arch-box-title">GPU 스케줄러</div>
+          <div class="arch-box-sub">Metal/MPS 할당<br>업무/음악 워크스페이스 전환</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- TAB 3: Phase 로드맵 -->
+<div id="phases" class="tab-content">
+<div class="content">
+  <h2>Phase 로드맵</h2>
+
+  <div class="timeline">
+    <!-- Phase 0 -->
+    <div class="phase">
+      <div class="phase-dot dot-green"></div>
+      <div class="phase-header">
+        <span class="phase-num">PHASE 0</span>
+        <span class="phase-title">AceForge 설치 & 기본 체험</span>
+        <span class="phase-duration">1~2일</span>
+      </div>
+      <div class="phase-desc">AceForge를 설치하고 내장된 3가지 핵심 기능(작곡, 분리, 클로닝)을 체험합니다. M4 Pro에서의 성능과 한계를 파악하는 단계입니다.</div>
+      <div class="task-grid">
+        <div class="task">
+          <div class="task-name">AceForge 설치</div>
+          <div class="task-detail">GitHub에서 클론, 의존성 설치, 모델 자동 다운로드 (수 GB)</div>
+          <span class="task-tool green">AceForge</span>
+        </div>
+        <div class="task">
+          <div class="task-name">ACE-Step 음악 생성 테스트</div>
+          <div class="task-detail">텍스트 프롬프트로 다양한 장르/분위기 곡 생성, MLX 가속 확인</div>
+          <span class="task-tool">ACE-Step 1.5</span>
+        </div>
+        <div class="task">
+          <div class="task-name">Demucs 스템 분리 테스트</div>
+          <div class="task-detail">기존 곡 업로드 → 보컬/드럼/베이스/기타 분리 품질 확인</div>
+          <span class="task-tool cyan">Demucs v4</span>
+        </div>
+        <div class="task">
+          <div class="task-name">XTTS v2 음성 클로닝 테스트</div>
+          <div class="task-detail">내 목소리 녹음 → 텍스트 입력 → 내 목소리로 TTS 생성</div>
+          <span class="task-tool pink">XTTS v2</span>
+        </div>
+        <div class="task">
+          <div class="task-name">성능 벤치마크</div>
+          <div class="task-detail">각 기능별 처리 시간, 메모리 사용량, GPU 활용도 기록</div>
+          <span class="task-tool orange">Benchmark</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phase 1 -->
+    <div class="phase">
+      <div class="phase-dot dot-yellow"></div>
+      <div class="phase-header">
+        <span class="phase-num">PHASE 1</span>
+        <span class="phase-title">노래 음성 변환 (Singing Voice Conversion)</span>
+        <span class="phase-duration">3~5일</span>
+      </div>
+      <div class="phase-desc">XTTS v2(말하기 클로닝)를 넘어서 실제 노래 음성 변환 기능을 구축합니다. 가수 목소리를 학습하고 다른 곡에 적용하는 핵심 파이프라인입니다.</div>
+      <div class="task-grid">
+        <div class="task">
+          <div class="task-name">Seed-VC 설치 & 연동</div>
+          <div class="task-detail">zero-shot SVC 모델 설치, Apple Silicon 호환 확인, 별도 venv 구성</div>
+          <span class="task-tool pink">Seed-VC</span>
+        </div>
+        <div class="task">
+          <div class="task-name">RVC macOS 포트 설치</div>
+          <div class="task-detail">ultimate-rvc-mac 설치, WebUI 확인, 커뮤니티 모델 호환성 테스트</div>
+          <span class="task-tool pink">RVC</span>
+        </div>
+        <div class="task">
+          <div class="task-name">내 목소리 SVC 파이프라인</div>
+          <div class="task-detail">내 녹음 → 학습 → 기존 곡의 보컬 트랙에 내 목소리 적용</div>
+          <span class="task-tool">Pipeline</span>
+        </div>
+        <div class="task">
+          <div class="task-name">가수 목소리 학습 워크플로우</div>
+          <div class="task-detail">기존 곡 → Demucs로 보컬 추출 → RVC/Seed-VC로 학습 → 다른 곡에 적용</div>
+          <span class="task-tool">Pipeline</span>
+        </div>
+        <div class="task">
+          <div class="task-name">AceForge에 SVC 탭 추가</div>
+          <div class="task-detail">AceForge UI에 Seed-VC/RVC 기능을 새 탭으로 통합</div>
+          <span class="task-tool green">Integration</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phase 2 -->
+    <div class="phase">
+      <div class="phase-dot dot-orange"></div>
+      <div class="phase-header">
+        <span class="phase-num">PHASE 2</span>
+        <span class="phase-title">장르 변환 & 오디오→MIDI 변환</span>
+        <span class="phase-duration">3~5일</span>
+      </div>
+      <div class="phase-desc">기존 곡을 다른 장르로 편곡하고, 오디오를 MIDI로 변환하는 기능을 추가합니다. 이 단계가 악보 변환의 토대가 됩니다.</div>
+      <div class="task-grid">
+        <div class="task">
+          <div class="task-name">ACE-Step Repainting 활성화</div>
+          <div class="task-detail">기존 곡 입력 → 장르/스타일 태그 변경 → 새로운 편곡 생성</div>
+          <span class="task-tool">ACE-Step</span>
+        </div>
+        <div class="task">
+          <div class="task-name">장르 변환 파이프라인</div>
+          <div class="task-detail">원곡 → Demucs 분리 → 보컬 보존 + 반주 리페인팅 → 믹싱</div>
+          <span class="task-tool">Pipeline</span>
+        </div>
+        <div class="task">
+          <div class="task-name">Basic Pitch 연동</div>
+          <div class="task-detail">pip install basic-pitch, 오디오→MIDI 변환 엔드포인트 구축</div>
+          <span class="task-tool cyan">Basic Pitch</span>
+        </div>
+        <div class="task">
+          <div class="task-name">Stem별 MIDI 추출</div>
+          <div class="task-detail">Demucs 분리 → 각 트랙별 Basic Pitch → 악기별 MIDI 파일 생성</div>
+          <span class="task-tool">Pipeline</span>
+        </div>
+        <div class="task">
+          <div class="task-name">UI 확장 — 편곡/MIDI 탭</div>
+          <div class="task-detail">장르 선택 드롭다운, MIDI 미리보기, 다운로드 기능</div>
+          <span class="task-tool green">Integration</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phase 3 -->
+    <div class="phase">
+      <div class="phase-dot dot-purple"></div>
+      <div class="phase-header">
+        <span class="phase-num">PHASE 3</span>
+        <span class="phase-title">악보 시스템 — 렌더링, 재생, 가창 시뮬레이션</span>
+        <span class="phase-duration">1~2주</span>
+      </div>
+      <div class="phase-desc">커스텀 개발이 가장 많이 필요한 단계입니다. 악보 렌더링, 실시간 진행 표시, 학습된 목소리로의 가창 시뮬레이션을 구현합니다.</div>
+      <div class="task-grid">
+        <div class="task">
+          <div class="task-name">music21 + MuseScore 연동</div>
+          <div class="task-detail">MIDI → MusicXML 변환 → PDF/SVG 악보 렌더링 파이프라인</div>
+          <span class="task-tool">music21</span>
+        </div>
+        <div class="task">
+          <div class="task-name">OSMD 웹 악보 뷰어</div>
+          <div class="task-detail">OpenSheetMusicDisplay로 웹에서 악보 렌더링, 줌/스크롤 지원</div>
+          <span class="task-tool orange">OSMD</span>
+        </div>
+        <div class="task">
+          <div class="task-name">실시간 악보 진행 표시</div>
+          <div class="task-detail">WebSocket으로 재생 위치 동기화 → OSMD 커서가 악보 위를 이동하며 현재 위치 표시</div>
+          <span class="task-tool orange">Custom Dev</span>
+        </div>
+        <div class="task">
+          <div class="task-name">FluidSynth MIDI 재생 엔진</div>
+          <div class="task-detail">MIDI → 실시간 오디오 재생, SoundFont 기반 악기 음색</div>
+          <span class="task-tool cyan">FluidSynth</span>
+        </div>
+        <div class="task">
+          <div class="task-name">가창 시뮬레이션 파이프라인</div>
+          <div class="task-detail">악보(MIDI) → FluidSynth 멜로디 → Seed-VC로 학습된 목소리 변환 → 악보와 동기화 재생</div>
+          <span class="task-tool pink">Custom Dev</span>
+        </div>
+        <div class="task">
+          <div class="task-name">악보 업로드 지원</div>
+          <div class="task-detail">MusicXML/PDF 악보 업로드 → 파싱 → OSMD 렌더링 → 재생 가능 상태로 변환</div>
+          <span class="task-tool orange">Custom Dev</span>
+        </div>
+      </div>
+      <div class="info-box warn" style="margin-top:16px;">
+        <div class="info-box-title">핵심 기술 과제</div>
+        <div class="info-box-text">악보 진행 표시와 가창 동기화가 가장 까다롭습니다. MIDI 이벤트의 타임스탬프를 OSMD 커서와 정확히 맞추는 것이 핵심이며, 가창 시뮬레이션은 사전 렌더링(pre-render) 방식으로 먼저 구현 후 실시간으로 발전시킵니다.</div>
+      </div>
+    </div>
+
+    <!-- Phase 4 -->
+    <div class="phase">
+      <div class="phase-dot dot-cyan"></div>
+      <div class="phase-header">
+        <span class="phase-num">PHASE 4</span>
+        <span class="phase-title">통합 대시보드 & 악기 추가/믹싱</span>
+        <span class="phase-duration">1~2주</span>
+      </div>
+      <div class="phase-desc">모든 기능을 하나의 통합 웹 대시보드로 묶고, 악기 추가/제거 및 트랙 믹싱 기능을 완성합니다.</div>
+      <div class="task-grid">
+        <div class="task">
+          <div class="task-name">통합 Web UI 구축</div>
+          <div class="task-detail">Gradio Blocks 또는 React + FastAPI로 전체 기능 통합, 메뉴/탭 네비게이션</div>
+          <span class="task-tool orange">Custom Dev</span>
+        </div>
+        <div class="task">
+          <div class="task-name">프로젝트 관리 시스템</div>
+          <div class="task-detail">곡 단위 프로젝트 생성, 각 프로젝트에 트랙/악보/보이스 모델 연결</div>
+          <span class="task-tool orange">Custom Dev</span>
+        </div>
+        <div class="task">
+          <div class="task-name">악기 추가 기능</div>
+          <div class="task-detail">기존 곡에 특정 악기 트랙을 ACE-Step으로 생성 → pydub로 믹싱</div>
+          <span class="task-tool">ACE-Step + pydub</span>
+        </div>
+        <div class="task">
+          <div class="task-name">트랙 믹서 UI</div>
+          <div class="task-detail">분리된 Stem별 볼륨/팬/뮤트 컨트롤, 실시간 미리듣기</div>
+          <span class="task-tool orange">Web Audio API</span>
+        </div>
+        <div class="task">
+          <div class="task-name">업무 시스템 연동 포인트</div>
+          <div class="task-detail">OpenClaw Dashboard에 음악 워크스페이스 탭 추가, 모델 레지스트리 공유 설정</div>
+          <span class="task-tool green">Integration</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phase 5 -->
+    <div class="phase">
+      <div class="phase-dot dot-pink"></div>
+      <div class="phase-header">
+        <span class="phase-num">PHASE 5</span>
+        <span class="phase-title">모델 관리 & 자동 업데이트 시스템</span>
+        <span class="phase-duration">3~5일</span>
+      </div>
+      <div class="phase-desc">최신 모델 모니터링 → 교체 제안 → 원클릭 설치 시스템을 구축합니다. 업무 시스템의 모델 관리와 통합됩니다.</div>
+      <div class="task-grid">
+        <div class="task">
+          <div class="task-name">HuggingFace Hub 모니터링</div>
+          <div class="task-detail">음악 관련 모델 태그 구독, 주기적 신규 모델 체크 (cron / 스케줄러)</div>
+          <span class="task-tool">HF Hub API</span>
+        </div>
+        <div class="task">
+          <div class="task-name">모델 교체 제안 UI</div>
+          <div class="task-detail">새 모델 발견 시 대시보드에 알림 → 비교 정보(성능, 크기, 호환성) 표시</div>
+          <span class="task-tool orange">Custom Dev</span>
+        </div>
+        <div class="task">
+          <div class="task-name">원클릭 모델 교체</div>
+          <div class="task-detail">대시보드에서 모델 교체 버튼 → 다운로드 → 설정 자동 업데이트 → 이전 모델 백업</div>
+          <span class="task-tool orange">Custom Dev</span>
+        </div>
+        <div class="task">
+          <div class="task-name">모델 A/B 테스트</div>
+          <div class="task-detail">같은 프롬프트로 이전/신규 모델 비교 생성 → 품질 직접 비교 후 선택</div>
+          <span class="task-tool">Pipeline</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- TAB 4: 파이프라인 -->
+<div id="pipelines" class="tab-content">
+<div class="content">
+  <h2>핵심 파이프라인 상세</h2>
+
+  <div class="section">
+    <h3>파이프라인 1: 커버곡 만들기 (가수 목소리 변환)</h3>
+    <div class="pipeline">
+      <div class="pipe-step" style="border-color:var(--cyan);">🎵 원곡 입력</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--cyan);">🔀 Demucs 분리</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--accent3);">🎤 보컬 트랙 추출</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--accent3);">🔄 Seed-VC/RVC 변환</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--green);">🎧 반주 + 변환 보컬 믹싱</div>
+    </div>
+    <div class="info-box">
+      <div class="info-box-text">Demucs로 보컬과 반주를 분리한 후, 보컬 트랙만 Seed-VC/RVC로 내 목소리(또는 학습된 목소리)로 변환합니다. 반주 트랙은 그대로 유지한 채 다시 합치면 커버곡이 완성됩니다.</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>파이프라인 2: 장르 편곡</h3>
+    <div class="pipeline">
+      <div class="pipe-step" style="border-color:var(--cyan);">🎵 원곡 입력</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--cyan);">🔀 Demucs 분리</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--accent);">🎹 보컬 보존 + 반주 Repainting</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--accent);">🏷️ 새 장르 태그 적용</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--green);">🎧 보컬 + 새 편곡 믹싱</div>
+    </div>
+    <div class="info-box">
+      <div class="info-box-text">ACE-Step의 Repainting 기능은 기존 오디오의 구조를 유지하면서 스타일만 바꿉니다. "발라드 → 재즈", "팝 → 보사노바" 같은 변환이 가능합니다. 보컬은 Demucs로 분리해서 보존합니다.</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>파이프라인 3: 오디오 → 악보 변환</h3>
+    <div class="pipeline">
+      <div class="pipe-step" style="border-color:var(--cyan);">🎵 오디오 입력</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--cyan);">🔀 Demucs 분리</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--green);">🎼 각 Stem → Basic Pitch</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--yellow);">📝 MIDI → music21</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--yellow);">📄 MusicXML → 악보 렌더링</div>
+    </div>
+    <div class="info-box">
+      <div class="info-box-text">악기별 분리 후 개별 MIDI 변환을 하면 정확도가 크게 올라갑니다. 혼합 오디오에서 바로 변환하면 음이 겹쳐서 인식률이 떨어지지만, Stem 분리 후 변환하면 악기별 깨끗한 악보를 얻을 수 있습니다.</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>파이프라인 4: 악보 가창 시뮬레이션</h3>
+    <div class="pipeline">
+      <div class="pipe-step" style="border-color:var(--yellow);">📄 악보 업로드 (MusicXML)</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--yellow);">🎹 MIDI 추출 + FluidSynth</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--accent3);">🎤 Seed-VC 보이스 적용</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--orange);">📺 OSMD 진행 표시 동기화</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--green);">▶️ 동기화 재생</div>
+    </div>
+    <div class="info-box warn">
+      <div class="info-box-title">구현 전략: Pre-render First</div>
+      <div class="info-box-text">처음에는 사전 렌더링(pre-render) 방식으로 구현합니다. 악보 → 오디오를 미리 생성해두고, 재생 시에는 오디오 타임스탬프와 OSMD 커서만 동기화합니다. 실시간 생성은 Phase 5 이후 최적화 단계에서 도전합니다.</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>파이프라인 5: 악기 추가</h3>
+    <div class="pipeline">
+      <div class="pipe-step" style="border-color:var(--cyan);">🎵 기존 곡</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--cyan);">🔀 Demucs 분리</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--accent);">🎷 ACE-Step으로 악기 트랙 생성</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--green);">🎚️ pydub 믹싱 + 볼륨 조절</div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step" style="border-color:var(--green);">🎧 최종 출력</div>
+    </div>
+    <div class="info-box">
+      <div class="info-box-text">기존 곡의 BPM과 키를 분석한 후, 같은 BPM/키로 특정 악기 트랙을 ACE-Step으로 생성합니다. "이 곡에 색소폰 추가", "피아노 반주 추가" 같은 요청을 처리합니다.</div>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- TAB 5: 리소스 계획 -->
+<div id="resources" class="tab-content">
+<div class="content">
+  <h2>M4 Pro 64GB 리소스 계획</h2>
+
+  <div class="section">
+    <h3>메모리 사용량 예측 (동시 실행 시나리오)</h3>
+
+    <p style="color:var(--text2); font-size:13px; margin-bottom:12px;">시나리오 A: 음악 작업 모드 (업무 시스템 OFF)</p>
+    <div class="mem-bar">
+      <div class="mem-seg" style="width:15%; background:#8b5cf6;">ACE-Step</div>
+      <div class="mem-seg" style="width:10%; background:#ec4899;">Seed-VC</div>
+      <div class="mem-seg" style="width:8%; background:#06b6d4;">Demucs</div>
+      <div class="mem-seg" style="width:5%; background:#22c55e;">Basic Pitch</div>
+      <div class="mem-seg" style="width:5%; background:#eab308;">FluidSynth</div>
+      <div class="mem-seg" style="width:8%; background:#f97316;">Web UI</div>
+      <div class="mem-seg" style="width:10%; background:#64748b;">System</div>
+      <div class="mem-seg" style="width:39%; background:var(--surface2); color:var(--text3);">여유 ~25GB</div>
+    </div>
+
+    <p style="color:var(--text2); font-size:13px; margin-bottom:12px;">시나리오 B: 업무 + 음악 동시 (비추천)</p>
+    <div class="mem-bar">
+      <div class="mem-seg" style="width:25%; background:#06b6d4;">Qwen3 30B</div>
+      <div class="mem-seg" style="width:15%; background:#8b5cf6;">ACE-Step</div>
+      <div class="mem-seg" style="width:10%; background:#ec4899;">Seed-VC</div>
+      <div class="mem-seg" style="width:8%; background:#f97316;">Both UIs</div>
+      <div class="mem-seg" style="width:10%; background:#64748b;">System</div>
+      <div class="mem-seg" style="width:32%; background:var(--surface2); color:var(--text3);">여유 ~20GB</div>
+    </div>
+
+    <div class="mem-legend">
+      <div class="mem-legend-item"><div class="mem-dot" style="background:#8b5cf6;"></div>ACE-Step (~8-10GB)</div>
+      <div class="mem-legend-item"><div class="mem-dot" style="background:#ec4899;"></div>Seed-VC/RVC (~4-6GB)</div>
+      <div class="mem-legend-item"><div class="mem-dot" style="background:#06b6d4;"></div>Demucs (~4-5GB)</div>
+      <div class="mem-legend-item"><div class="mem-dot" style="background:#22c55e;"></div>Basic Pitch (<1GB)</div>
+      <div class="mem-legend-item"><div class="mem-dot" style="background:#eab308;"></div>FluidSynth (<1GB)</div>
+    </div>
+
+    <div class="info-box success">
+      <div class="info-box-title">메모리 관리 전략</div>
+      <div class="info-box-text">M4 Pro 64GB 통합 메모리는 CPU/GPU가 공유합니다. 모든 모델을 동시에 메모리에 올리지 않고, 필요한 모델만 로드/언로드하는 "lazy loading" 전략을 씁니다. 음악 작업 시 업무 모델은 언로드하고, 반대도 마찬가지입니다. 이 전환은 대시보드의 워크스페이스 토글로 자동화합니다.</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>스토리지 계획 (외장 2TB SSD)</h3>
+    <table class="comp-table">
+      <thead><tr><th>항목</th><th>예상 용량</th><th>설명</th></tr></thead>
+      <tbody>
+        <tr><td>ACE-Step 1.5 모델</td><td>~8-15GB</td><td>기본 모델 + XL 변형</td></tr>
+        <tr><td>Demucs v4 모델</td><td>~3GB</td><td>htdemucs_ft 포함</td></tr>
+        <tr><td>Seed-VC / RVC 모델</td><td>~5-10GB</td><td>기본 모델 + 커뮤니티 보이스 모델들</td></tr>
+        <tr><td>Basic Pitch</td><td><100MB</td><td>매우 가벼움</td></tr>
+        <tr><td>FluidSynth SoundFonts</td><td>~1-5GB</td><td>GM SoundFont + 고품질 악기 팩</td></tr>
+        <tr><td>MuseScore</td><td>~500MB</td><td>악보 렌더링 엔진</td></tr>
+        <tr><td>프로젝트 데이터</td><td>가변</td><td>곡당 ~50-200MB (원본+Stem+MIDI+악보)</td></tr>
+        <tr><td style="font-weight:600;">합계 (모델만)</td><td style="font-weight:600;">~20-35GB</td><td>전체 2TB 중 2% 미만</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h3>환경 격리 계획</h3>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px;">
+      <div class="arch-box">
+        <div class="arch-box-title">conda env: music-studio</div>
+        <div class="arch-box-sub" style="text-align:left; margin-top:8px;">
+          Python 3.10<br>
+          torch + MLX<br>
+          gradio / fastapi<br>
+          basic-pitch, music21<br>
+          demucs, pydub<br>
+          ace-step dependencies
+        </div>
+      </div>
+      <div class="arch-box">
+        <div class="arch-box-title">conda env: voice-engine</div>
+        <div class="arch-box-sub" style="text-align:left; margin-top:8px;">
+          Python 3.10<br>
+          seed-vc dependencies<br>
+          RVC dependencies<br>
+          XTTS v2<br>
+          (의존성 충돌 방지용 별도 환경)
+        </div>
+      </div>
+    </div>
+    <div class="info-box" style="margin-top:16px;">
+      <div class="info-box-text">Seed-VC/RVC와 ACE-Step은 PyTorch 버전 요구사항이 다를 수 있어서, 별도 conda 환경으로 격리합니다. FastAPI에서 subprocess로 각 환경을 호출하는 방식으로 통합합니다.</div>
+    </div>
+  </div>
+</div>
+</div>
+
+<script>
+function showTab(id) {
+  document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  event.target.classList.add('active');
+}
+</script>
+</body>
+</html>
